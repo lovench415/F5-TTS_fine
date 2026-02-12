@@ -1,0 +1,198 @@
+# ============================================================
+# Enhanced F5-TTS: Cross-Language + Auto-Emotion Training Config
+# ============================================================
+# 
+# Использование:
+#   python -m f5_tts.train.finetune_emotion --config configs/crosslang_base.yaml
+#
+# Требования GPU:
+#   Phase 1 (warmup):  1x A100 40GB или 2x RTX 4090
+#   Phase 2 (full):    2-4x A100 80GB (рекомендуется)
+#   Phase 3 (emotion): 1x A100 40GB
+#
+
+hydra:
+  run:
+    dir: outputs/${now:%Y-%m-%d}/${now:%H-%M-%S}
+
+# ===== Model Architecture =====
+model:
+  name: F5TTS_Enhanced_v1
+  
+  arch:
+    dim: 1024
+    depth: 22
+    heads: 16
+    ff_mult: 2
+    text_dim: 512
+    conv_layers: 4
+    text_mask_padding: true
+    long_skip_connection: true
+    
+    # === Enhanced parameters ===
+    emotion_dim: 256
+    speaker_dim: 256
+    lang_dim: 128
+    num_languages: 16
+    use_emotion: true
+    use_speaker: true
+    use_language: true
+  
+  # Emotion extractor config
+  emotion:
+    backbone: wav2vec2       # wav2vec2 | hubert | emotion2vec
+    freeze_backbone: true
+    pooling: attention       # attention | mean | last
+  
+  # Speaker encoder config
+  speaker:
+    backend: ecapa           # ecapa | resemblyzer | wavlm
+    freeze_backbone: true
+  
+  # Tokenizer
+  tokenizer: custom          # custom = multilingual vocab
+  tokenizer_path: null       # auto-generated during training
+  
+  # Mel spectrogram
+  mel_spec:
+    target_sample_rate: 24000
+    n_mel_channels: 100
+    hop_length: 256
+    win_length: 1024
+    n_fft: 1024
+    mel_spec_type: vocos     # vocos | bigvgan
+
+# ===== Training Phases =====
+training:
+  # Phase 1: Warmup — train only new layers
+  phase1:
+    steps: 10000
+    lr: 1.0e-4
+    freeze_backbone: true    # freeze original F5-TTS layers
+    description: "Train emotion/speaker/language projections only"
+  
+  # Phase 2: Full — train all layers with different LRs
+  phase2:
+    steps: 100000
+    lr_new_layers: 5.0e-5    # emotion, speaker, lang layers
+    lr_old_layers: 1.0e-5    # original F5-TTS layers
+    freeze_backbone: false
+    description: "Full model training with discriminative LR"
+  
+  # Phase 3: Emotion-focused fine-tuning
+  phase3:
+    steps: 50000
+    lr: 2.0e-5
+    emotion_data_ratio: 0.5  # 50% emotional speech data
+    description: "Emotion-focused fine-tuning on ESD/RAVDESS"
+
+# ===== Optimizer =====
+optim:
+  epochs: 11
+  learning_rate: 7.5e-5
+  num_warmup_updates: 5000
+  grad_accumulation_steps: 1
+  max_grad_norm: 1.0
+  bnb_optimizer: false
+  weight_decay: 0.01
+
+# ===== Loss =====
+loss:
+  # Flow matching loss (always on)
+  flow_matching_weight: 1.0
+  
+  # Emotion consistency loss
+  emotion_weight: 0.1
+  emotion_apply_every_n: 10  # compute every N steps (expensive)
+  
+  # Speaker consistency loss
+  speaker_weight: 0.1
+  speaker_apply_every_n: 10
+  
+  # Language classification loss (auxiliary)
+  language_weight: 0.05
+
+# ===== Classifier-Free Guidance =====
+cfg:
+  audio_drop_prob: 0.3       # drop audio condition
+  text_drop_prob: 0.2        # drop text
+  emotion_drop_prob: 0.2     # drop emotion embedding
+  speaker_drop_prob: 0.1     # drop speaker embedding
+
+# ===== Dataset =====
+datasets:
+  name: Multilingual_Enhanced
+  
+  # Primary datasets
+  sources:
+    - name: Emilia_ZH_EN
+      path: /data/emilia
+      languages: [zh, en]
+      weight: 0.5             # 50% of training data
+    
+    - name: LibriTTS
+      path: /data/libritts
+      languages: [en]
+      weight: 0.15
+    
+    - name: CommonVoice_Multi
+      path: /data/common_voice
+      languages: [ru, de, fr, es, ja, ko]
+      weight: 0.2
+    
+    - name: ESD
+      path: /data/esd
+      languages: [en, zh]
+      weight: 0.1
+      has_emotion_labels: true
+    
+    - name: RAVDESS
+      path: /data/ravdess
+      languages: [en]
+      weight: 0.05
+      has_emotion_labels: true
+  
+  batch_size_per_gpu: 38400   # in frames
+  batch_size_type: frame
+  max_samples: 64
+  num_workers: 16
+
+# ===== Checkpoint =====
+ckpts:
+  # Pretrained F5-TTS v1 Base (starting point)
+  pretrained: hf://SWivid/F5-TTS/F5TTS_v1_Base/model_1250000.safetensors
+  
+  # Saving
+  logger: wandb
+  log_samples: true
+  save_per_updates: 10000
+  keep_last_n_checkpoints: 5
+  last_per_updates: 2000
+  save_dir: ckpts/${model.name}_${model.mel_spec.mel_spec_type}_${model.tokenizer}_${datasets.name}
+
+# ===== Vocoder =====
+vocoder:
+  is_local: false
+  local_path: null
+  type: vocos                 # vocos | bigvgan
+
+# ===== Inference (for validation samples during training) =====
+inference:
+  nfe: 32
+  cfg_strength: 2.0
+  emotion_cfg_strength: 1.5
+  sway_coef: -1.0
+  
+  # Validation prompts
+  val_prompts:
+    - ref_audio: val/ref_en.wav
+      gen_text: "The quick brown fox jumps over the lazy dog."
+      target_lang: en
+    
+    - ref_audio: val/ref_en.wav
+      gen_text: "Быстрая бурая лиса перепрыгнула через ленивую собаку."
+      target_lang: ru
+    
+    - ref_audio: val/ref_zh.wav
+      gen_text: "Hello, this is a cross-language test."
+      target_lang: en

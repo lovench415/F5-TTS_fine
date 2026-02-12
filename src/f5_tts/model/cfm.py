@@ -235,6 +235,9 @@ class CFM(nn.Module):
         *,
         lens: int["b"] | None = None,
         noise_scheduler: str | None = None,
+        emotion_embed=None,
+        speaker_embed=None,
+        lang_ids=None,
     ):
         # handle raw wave
         if inp.ndim == 2:
@@ -292,7 +295,8 @@ class CFM(nn.Module):
 
         # apply mask will use more memory; might adjust batchsize or batchsampler long sequence threshold
         pred = self.transformer(
-            x=φ, cond=cond, text=text, time=time, drop_audio_cond=drop_audio_cond, drop_text=drop_text, mask=mask
+            x=φ, cond=cond, text=text, time=time, drop_audio_cond=drop_audio_cond, drop_text=drop_text, emotion_embed=emotion_embed,
+        speaker_embed=speaker_embed, lang_ids=lang_ids, mask=mask
         )
 
         # flow matching loss

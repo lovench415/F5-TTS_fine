@@ -51,6 +51,8 @@ class TextEmbedding(nn.Module):
         else:
             self.extra_modeling = False
 
+
+
     def average_upsample_text_by_mask(self, text, text_mask):
         batch, text_len, text_dim = text.shape
 
@@ -211,6 +213,15 @@ class DiT(nn.Module):
 
         self.initialize_weights()
 
+        self.emotion_proj = nn.Linear(256, dim)
+        self.speaker_proj = nn.Linear(256, dim)
+        self.lang_embed = nn.Embedding(16, 128)
+        self.lang_proj = nn.Linear(128, dim)
+
+        nn.init.zeros_(self.emotion_proj.weight)
+        nn.init.zeros_(self.speaker_proj.weight)
+        nn.init.zeros_(self.lang_proj.weight)
+
     def initialize_weights(self):
         # Zero-out AdaLN layers in DiT blocks:
         for block in self.transformer_blocks:
@@ -283,7 +294,11 @@ class DiT(nn.Module):
         time: float["b"] | float[""],  # time step
         mask: bool["b n"] | None = None,
         drop_audio_cond: bool = False,  # cfg for cond audio
-        drop_text: bool = False,  # cfg for text
+        drop_text: bool = False, # cfg for text
+        emotion_embed=None,
+        speaker_embed=None,
+        lang_ids=None,
+        audio_mask=None,
         cfg_infer: bool = False,  # cfg inference, pack cond & uncond forward
         cache: bool = False,
     ):
@@ -293,6 +308,15 @@ class DiT(nn.Module):
 
         # t: conditioning time, text: text, x: noised audio + cond audio + text
         t = self.time_embed(time)
+
+        if emotion_embed is not None:
+            t = t + 0.1 * self.emotion_proj(emotion_embed)
+        if speaker_embed is not None:
+            t = t + 0.1 * self.speaker_proj(speaker_embed)
+        if lang_ids is not None:
+            lang_emb = self.lang_embed(lang_ids)
+            t = t + 0.1 * self.lang_proj(lang_emb)
+
         if cfg_infer:  # pack cond & uncond forward: b n d -> 2b n d
             x_cond = self.get_input_embed(
                 x, cond, text, drop_audio_cond=False, drop_text=False, cache=cache, audio_mask=mask

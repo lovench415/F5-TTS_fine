@@ -149,6 +149,58 @@ class F5TTS:
         return wav, sr, spec
 
 
+class EnhancedF5TTS(F5TTS):
+    """
+    Enhanced
+    F5 - TTS
+    API
+    с
+    cross - language
+    и
+    auto - emotion.
+
+    Usage:
+    tts = EnhancedF5TTS(ckpt_file="enhanced_model.pt")
+    audio, sr, _ = tts.infer(
+        ref_file="ref_en.wav",
+        ref_text="Hello, this is reference.",
+        gen_text="Привет, это генерация на русском.",
+        target_lang="ru",
+    )
+
+"""
+
+
+def __init__(self, *args, use_emotion=True, use_speaker=True, **kwargs):
+    self.use_emotion = use_emotion
+    self.use_speaker = use_speaker
+    super().__init__(*args, **kwargs)
+
+
+def infer(
+        self,
+        ref_file, ref_text, gen_text,
+        target_lang=None,
+        emotion_cfg_strength=1.5,
+        **kwargs,
+):
+    # Auto-detect language
+    if target_lang is None:
+        from f5_tts.model.language_embedding import LanguageDetector
+        target_lang = LanguageDetector().detect(gen_text)
+
+    # Extract emotion from ref audio
+    # ... (auto extraction happens inside EnhancedCFM.sample)
+
+    return super().infer(
+        ref_file=ref_file,
+        ref_text=ref_text,
+        gen_text=gen_text,
+        target_lang=target_lang,
+        emotion_cfg_strength=emotion_cfg_strength,
+        **kwargs,
+    )
+
 if __name__ == "__main__":
     f5tts = F5TTS()
 

@@ -603,3 +603,53 @@ def save_spectrogram(spectrogram, path):
     plt.colorbar()
     plt.savefig(path)
     plt.close()
+
+
+def load_enhanced_model(
+        model_cls,
+        model_cfg,
+        ckpt_path,
+        mel_spec_type,
+        vocab_file,
+        ode_method,
+        use_ema,
+        device,
+        use_emotion=True,
+        use_speaker=True,
+        use_language=True,
+):
+    """Load Enhanced F5-TTS model with emotion/speaker/language support."""
+    from f5_tts.model.emotion_extractor import EmotionExtractor
+    from f5_tts.model.speaker_encoder import SpeakerEncoder
+    from f5_tts.model.enhanced_cfm import EnhancedCFM
+
+    vocab_char_map, vocab_size = get_tokenizer(vocab_file, "custom")
+
+    # Build emotion extractor
+    emotion_extractor = EmotionExtractor(backbone="wav2vec2") if use_emotion else None
+    speaker_encoder = SpeakerEncoder(backend="ecapa") if use_speaker else None
+
+    # Extend model_cfg with enhanced params
+    model_cfg_enhanced = {
+        **model_cfg,
+        "emotion_dim": 256,
+        "speaker_dim": 256,
+        "lang_dim": 128,
+        "use_emotion": use_emotion,
+        "use_speaker": use_speaker,
+        "use_language": use_language,
+    }
+
+    model = EnhancedCFM(
+        transformer=model_cls(**model_cfg_enhanced, text_num_embeds=vocab_size, mel_dim=100),
+        mel_spec_kwargs=dict(...),  # same as original
+        emotion_extractor=emotion_extractor,
+        speaker_encoder=speaker_encoder,
+        vocab_char_map=vocab_char_map,
+    ).to(device)
+
+    # Load weights (strict=False для новых слоёв)
+    checkpoint = load_checkpoint(ckpt_path, use_ema=use_ema)
+    model.load_state_dict(checkpoint, strict=False)
+
+    return model
